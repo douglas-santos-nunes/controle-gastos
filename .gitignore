@@ -1,0 +1,4 @@
+# backups e dados pessoais nunca vão para o repositório
+*.json
+_teste*.html
+*.bak
