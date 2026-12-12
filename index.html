@@ -113,6 +113,7 @@ dialog::backdrop{background:rgba(20,30,50,.35)}
   <div id="t-visao">
     <div class="card" id="hero"></div>
     <div class="card mt" id="livre" style="border-left:4px solid #c026d3"></div>
+    <div class="card mt" id="analise"></div>
     <div class="grid two mt">
       <div class="card"><h3>Vencimentos</h3><div id="venc"></div></div>
       <div class="card"><h3>Orçamento por categoria</h3><div id="orc"></div></div>
@@ -454,7 +455,7 @@ function render(){
   c.sarol&&rec==null&&["warn",`${NP()}: <b>${brl(c.sarol)}</b> a receber — registre na aba ${NP()} quando ela pagar.`],
  ].filter(Boolean).map(([k,t])=>`<div class="tip ${k}">${t}</div>`).join("");
 
- renderLivre(c);
+ renderLivre(c);renderAnalise();
  renderCarteira();renderPrev();renderPat();
  renderSecoes();renderDivide();renderParc(parcs);renderHist();renderCfg();checkBackup();
 }
@@ -472,6 +473,59 @@ function ciclo(k){const[y,m]=k.split("-").map(Number);const ini=diaPagamento(y,m
 // mês cujo ciclo contém hoje (ex.: 05/11 ainda é o ciclo do salário de outubro)
 function mesAtivo(){const h=new Date();h.setHours(0,0,0,0);return Object.keys(db.meses).sort().reverse().find(k=>{const c=ciclo(k);return h>=c.ini&&h<=c.fim})}
 let livreSel=null,livreTodos=false;
+// análise da verba livre: categoria pela descrição (a primeira regra que casar vence)
+const CAT_LIVRE=[
+ ["Presentes","#ec4899",/presente|lembranc/],
+ ["Transporte","#0ea5e9",/uber|\b99\b|taxi|onibus|gasolina|combust|estacion|pedag/],
+ ["Mercado","#16a34a",/mercado|supermerc|feira|hortifruti|acougue/],
+ ["Comida fora","#f08c2e",/ifood|lanche|padaria|almoc|jantar|sushi|poke|pizza|restaurante|cafe|burger|hamburg|cerveja|\bbar\b|delivery/],
+ ["Animais","#a16207",/racao|\bpet|agropecu|veterin/],
+ ["Casa e consertos","#64748b",/conserto|manutenc|pote|reparo|ferrament|ar.condicionado/],
+ ["Lazer","#8b5cf6",/festa|steam|jogo|lego|cinema|show|praia|livro|viagem|passeio/],
+ ["Cuidados pessoais","#14b8a6",/barbe|cabel|perfume|farmac|roupa|tenis|capinha|relogio|estetica/],
+];
+const catLivre=n=>CAT_LIVRE.find(c=>c[2].test(norm(n||"")))||["Outros","#9ca3af"];
+// gastos livres de um mês, sem investimento
+const movsLivre=k=>(db.meses[k]?.itens||[]).filter(x=>x.secao==="livre").flatMap(x=>x.mov||[]).filter(m=>!/^invest/i.test(norm(m.n||"")));
+function renderAnalise(){
+ const el=$("analise");if(!el)return;
+ const ms=movsLivre(mes);
+ if(!ms.length){el.innerHTML='<h3>Análise da verba livre</h3><div class="ks">Sem gastos lançados neste ciclo.</div>';return}
+ const{ini,fim}=ciclo(mes),hoje=new Date();hoje.setHours(0,0,0,0);
+ const tot=Math.round((fim-ini)/864e5)+1,dia=Math.min(tot,Math.max(1,Math.round((hoje-ini)/864e5)+1));
+ const gasto=S(ms,m=>m.v),teto=+(db.cfg.livreTeto??1000),media=gasto/dia,prev=dia>=tot?gasto:gasto+media*(tot-dia);
+ const porCat=k=>{const g={};movsLivre(k).forEach(m=>{const c=catLivre(m.n)[0];g[c]=(g[c]||0)+m.v});return g};
+ const atual=porCat(mes),ant=addMes(mes,-1),antMs=movsLivre(ant),antTem=antMs.length>0,anterior=antTem?porCat(ant):{};
+ const totAnt=S(antMs,m=>m.v);
+ const cats=[...CAT_LIVRE.map(c=>c[0]),"Outros"].filter(c=>atual[c]||anterior[c]).sort((a,b)=>(atual[b]||0)-(atual[a]||0));
+ const cor=c=>(CAT_LIVRE.find(x=>x[0]===c)||[0,"#9ca3af"])[1];
+ const dias={};ms.forEach(m=>{dias[m.d]=(dias[m.d]||0)+m.v});
+ const topDias=Object.entries(dias).sort((a,b)=>b[1]-a[1]).slice(0,3);
+ const topCompras=[...ms].sort((a,b)=>b.v-a.v).slice(0,5);
+ const dd=d=>d.split("-").reverse().slice(0,2).join("/");
+ const sem=d=>["dom","seg","ter","qua","qui","sex","sáb"][new Date(d+"T12:00").getDay()];
+ const fimTxt=dd(fim.getFullYear()+"-"+String(fim.getMonth()+1).padStart(2,"0")+"-"+String(fim.getDate()).padStart(2,"0"));
+ const base=dia>=tot?gasto:prev,dif=base-teto;
+ const sit=(dia>=tot?"fechou ":"")+(dif>0?`<b class="neg">${brl(dif)} acima do teto</b>`:`<b class="pos">${brl(-dif)} abaixo do teto</b>`);
+ el.innerHTML=`<h3>Análise da verba livre</h3>
+  <div class="row" style="gap:28px;margin-bottom:6px">
+   <div><div class="ks">Média por dia</div><b style="font-size:18px">${brl(media)}</b></div>
+   <div><div class="ks">${dia>=tot?"Total do ciclo":"Previsão até "+fimTxt}</div><b style="font-size:18px">${brl(base)}</b></div>
+   <div><div class="ks">Teto ${brl(teto)}</div>${sit}</div>
+   ${antTem?`<div><div class="ks">Ciclo anterior</div><b style="font-size:18px">${brl(totAnt)}</b></div>`:""}</div>
+  <div class="ks" style="margin-bottom:12px">${dia>=tot?"Ciclo encerrado":`Dia ${dia} de ${tot}`} · ${ms.length} gastos, sem contar investimento. A previsão repete a média até agora, inclusive compras pontuais.</div>
+  <div class="grid two">
+   <div><table><tr><th>Categoria</th><th class="n">Este ciclo</th><th class="n">%</th>${antTem?'<th class="n">Anterior</th>':""}</tr>
+    ${cats.map(c=>{const a=atual[c]||0,b=anterior[c]||0;return `<tr><td><span class="cat"><span class="dot" style="background:${cor(c)}"></span>${c}</span></td>
+     <td class="n"><b>${brl(a)}</b></td><td class="n">${pct(a/gasto)}</td>${antTem?`<td class="n ks">${b?brl(b):"—"}</td>`:""}</tr>`}).join("")}
+    <tr><th>Total</th><th class="n">${brl(gasto)}</th><th></th>${antTem?`<th class="n">${brl(totAnt)}</th>`:""}</tr></table>
+    ${antTem?'<div class="ks" style="margin-top:6px">O ciclo anterior está fechado; este ainda está em andamento.</div>':""}</div>
+   <div><div class="ks" style="font-weight:600;margin-bottom:4px">Maiores compras</div>
+    <table>${topCompras.map(m=>`<tr><td style="width:56px">${dd(m.d)}</td><td>${esc(m.n)} <span class="ks">· ${catLivre(m.n)[0]}</span></td><td class="n">${brl(m.v)}</td></tr>`).join("")}</table>
+    <div class="ks" style="font-weight:600;margin:12px 0 4px">Dias que mais pesaram</div>
+    <table>${topDias.map(([d,v])=>`<tr><td style="width:56px">${dd(d)}</td><td class="ks">${sem(d)}</td><td class="n">${brl(v)}</td></tr>`).join("")}</table></div>
+  </div>`;
+}
 function renderLivre(c){
  const it=c.L.filter(x=>x.secao==="livre"),M=c.M;
  if(!it.length){$("livre").innerHTML=`<h3>Verba livre</h3><div class="ks">Sem verba livre neste mês.</div>`;return}
